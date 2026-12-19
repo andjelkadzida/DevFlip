@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # The extension has no npm dependencies (plain JavaScript, build.mjs uses only Node built-ins),
+  # so the only thing Dependabot can keep current is GitHub Actions workflows, if you add any.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
