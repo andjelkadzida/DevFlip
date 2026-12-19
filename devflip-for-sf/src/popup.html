@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>DevFlip</h1>
+  <p class="hint">Open your org in this tab and press <kbd id="shortcut">Ctrl+Shift+9</kbd>.</p>
+
+  <div id="grant" class="warn" hidden>
+    The extension can't reach Salesforce sites yet.
+    <button id="grantBtn">Grant access</button>
+  </div>
+
+  <fieldset>
+    <legend>What to do</legend>
+    <label><input type="checkbox" id="enableDevConsole"> Enable Developer Console</label>
+    <button id="recheckDevConsole" class="link sub-link" type="button">Re-check Developer Console on the next run</button>
+    <label><input type="checkbox" id="disableAggregateCoverage"> Turn off "Store Only Aggregated Code Coverage"</label>
+    <label><input type="checkbox" id="disableLws"> Turn off Lightning Web Security (LWC + Aura)</label>
+  </fieldset>
+
+  <button id="run" class="primary">Run on current tab</button>
+  <button id="demo" class="link">No org handy? Try the demo</button>
+
+  <h2>Last run <span id="lastStatus"></span></h2>
+  <pre id="log">–</pre>
+
+  <p class="hint small" id="shortcutHelp"></p>
+  <script src="popup.js"></script>
+</body>
+</html>

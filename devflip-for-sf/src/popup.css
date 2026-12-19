@@ -1,0 +1,20 @@
+body { width: 340px; margin: 0; padding: 12px 14px; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #181818; background: #fff; }
+h1 { font-size: 15px; margin: 0 0 4px; color: #0176d3; }
+h2 { font-size: 12px; margin: 12px 0 4px; text-transform: uppercase; letter-spacing: .04em; color: #555; }
+.hint { margin: 0 0 10px; color: #444; }
+.small { font-size: 11px; margin-top: 8px; }
+kbd { font: 12px ui-monospace, monospace; background: #f3f3f3; border: 1px solid #ccc; border-radius: 3px; padding: 1px 4px; }
+fieldset { border: 1px solid #ddd; border-radius: 6px; padding: 6px 10px 8px; margin: 0 0 10px; }
+legend { font-size: 11px; color: #555; padding: 0 4px; }
+label { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; cursor: pointer; }
+button { font: inherit; border-radius: 4px; border: 1px solid #c9c9c9; background: #fff; padding: 5px 10px; cursor: pointer; }
+button.primary { width: 100%; background: #0176d3; border-color: #0176d3; color: #fff; font-weight: 600; }
+button.primary:hover { background: #014486; }
+.warn { background: #fef1ee; border: 1px solid #ea001e33; border-radius: 6px; padding: 8px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
+pre { background: #f6f6f6; border-radius: 4px; padding: 8px; margin: 0; white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow: auto; font: 11px/1.45 ui-monospace, monospace; }
+#lastStatus.ok { color: #2e844a; } #lastStatus.error { color: #ba0517; } #lastStatus.running { color: #0176d3; }
+[hidden] { display: none !important; }
+.sub { margin-left: 22px; font-size: 12px; color: #444; }
+button.link { display: block; width: 100%; margin-top: 6px; border: 0; background: none; color: #0176d3; text-decoration: underline; padding: 4px; }
+button.sub-link { width: auto; margin: 0 0 4px 22px; padding: 0; font-size: 11px; text-align: left; }
+button.sub-link:disabled { text-decoration: none; color: #2e844a; cursor: default; }

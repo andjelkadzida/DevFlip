@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>DevFlip demo org (simulated)</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="demo.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon48.png" alt="" width="32" height="32">
+    <span class="brand">DevFlip</span>
+    <span class="pill">Demo org · simulated</span>
+  </header>
+
+  <main>
+    <section class="intro">
+      <h1>Try DevFlip without a Salesforce org</h1>
+      <p>
+        This page is a <strong>simulated org</strong> that comes with DevFlip. It works exactly like a real run,
+        but nothing is sent anywhere and nothing outside this page changes.
+      </p>
+      <ol>
+        <li>Press <kbd id="shortcut">Ctrl+Shift+9</kbd> while this tab is active,
+          <br>or click the DevFlip toolbar button and choose <b>Run on current tab</b>.</li>
+        <li>Watch the three settings below flip, and the result message appear in the top-right corner.</li>
+        <li>Click <b>Reset demo</b> to try again.</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Org settings</h2>
+        <button id="reset">Reset demo</button>
+      </div>
+      <div class="row" data-key="devConsole">
+        <div class="text">
+          <div class="name">Enable Developer Console</div>
+          <div class="where">Real org: Setup → Web Console</div>
+        </div>
+        <span class="state"></span><span class="switch"><span></span></span>
+      </div>
+      <div class="row" data-key="aggregateCoverage">
+        <div class="text">
+          <div class="name">Store Only Aggregated Code Coverage</div>
+          <div class="where">Real org: Setup → Apex Test Execution → Options</div>
+        </div>
+        <span class="state"></span><span class="switch"><span></span></span>
+      </div>
+      <div class="row" data-key="lws">
+        <div class="text">
+          <div class="name">Use Lightning Web Security for Lightning web components and Aura components</div>
+          <div class="where">Real org: Setup → Session Settings</div>
+        </div>
+        <span class="state"></span><span class="switch"><span></span></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Last run</h2>
+      <pre id="log">No run yet.</pre>
+    </section>
+
+    <p class="foot">
+      In a real org, open any page of the org and press the same shortcut. DevFlip uses the session you're
+      already logged in with. Salesforce is a trademark of Salesforce, Inc.; DevFlip is not affiliated with Salesforce.
+    </p>
+  </main>
+
+  <div id="toast" hidden></div>
+  <script src="demo.js"></script>
+</body>
+</html>

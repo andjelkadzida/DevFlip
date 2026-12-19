@@ -1,0 +1,65 @@
+{
+  "manifest_version": 3,
+  "name": "DevFlip for Salesforce",
+  "short_name": "DevFlip",
+  "version": "1.1.3",
+  "description": "One keystroke: enable Developer Console, turn off aggregated code coverage and LWS in your Salesforce org.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "{{chrome|safari}}.service_worker": "background.js",
+    "{{firefox|safari}}.scripts": ["lib.js", "background.js"]
+  },
+  "action": {
+    "default_title": "DevFlip (Ctrl+Shift+9)",
+    "{{safari}}.default_title": "DevFlip (Command+Shift+9)",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "commands": {
+    "run-sf-dev-toggles": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+9",
+        "mac": "Command+Shift+9"
+      },
+      "description": "Apply the Salesforce developer settings to the org in the current tab"
+    }
+  },
+  "permissions": [
+    "cookies",
+    "scripting",
+    "storage",
+    "{{chrome|firefox}}.notifications"
+  ],
+  "host_permissions": [
+    "https://*.salesforce.com/*",
+    "https://*.force.com/*",
+    "https://*.salesforce-setup.com/*",
+    "https://*.cloudforce.com/*",
+    "https://*.salesforce.mil/*",
+    "https://*.force.mil/*",
+    "https://*.salesforce-setup.mil/*",
+    "https://*.sfcrmproducts.cn/*",
+    "https://*.sfcrmapps.cn/*",
+    "https://*.salesforce-setup.cn/*"
+  ],
+  "{{firefox}}.browser_specific_settings": {
+    "gecko": {
+      "id": "sf-dev-toggles@local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
+    }
+  }
+}
