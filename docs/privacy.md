@@ -1,11 +1,10 @@
 ---
 layout: default
-title: Privacy Policy - DevFlip for Salesforce
+title: Privacy Policy
+description: DevFlip for Salesforce
 ---
 
-# Privacy Policy for DevFlip for Salesforce
-
-**Effective date:** December 19, 2026
+**Last Updated:** December 19, 2026
 
 DevFlip for Salesforce ("DevFlip") helps users change development-related
 settings in the Salesforce organization currently open in their browser.

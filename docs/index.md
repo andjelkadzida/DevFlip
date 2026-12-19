@@ -1,9 +1,6 @@
 ---
 layout: default
-title: DevFlip for Salesforce
 ---
-
-# DevFlip for Salesforce
 
 Press **Ctrl+Shift+9** (Mac: **Command+Shift+9**) in a Salesforce tab and DevFlip:
 
