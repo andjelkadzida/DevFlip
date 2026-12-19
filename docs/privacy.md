@@ -1,3 +1,8 @@
+---
+layout: default
+title: Privacy Policy - DevFlip for Salesforce
+---
+
 # Privacy Policy for DevFlip for Salesforce
 
 **Effective date:** December 19, 2026
