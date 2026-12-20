@@ -8,6 +8,12 @@ One keystroke (**Ctrl+Shift+9**, **⌘+Shift+9** on Mac) prepares the Salesforce
 
 It uses the Salesforce session already open in the browser. It includes a demo with a simulated org, so you can try it without Salesforce.
 
+## Install
+
+- [Chrome Web Store](https://chromewebstore.google.com/detail/devflip-for-salesforce/amkhlhlkmfhnphokpmkegfeoegomfoic) (also works in Brave, Opera and Vivaldi)
+- [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/devflip-for-salesforce/)
+- [Mac App Store](https://apps.apple.com/rs/app/devflip-for-salesforce/id6844757830?mt=12) (Safari)
+
 ## Project layout
 
 ```
