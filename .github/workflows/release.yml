@@ -1,10 +1,12 @@
-# Release DevFlip: bump the version, build, tag, and send the update to the stores.
+# Release DevFlip to the Chrome Web Store, Firefox Add-ons and the Mac App Store.
 #
-# Run it from Actions > Release > Run workflow. "Dry run" builds and checks everything
-# but pushes and publishes nothing.
+# Runs when a merge to master changes the extension itself (anything in src/). Changes
+# to the README, docs, build.mjs or workflows don't start a release.
 #
-# Repository secrets (Settings > Secrets and variables > Actions). Only the stores you
-# tick need theirs:
+# Version: raise "version" in src/manifest.json in your pull request to choose the number
+# (for example 1.2.0). If you leave it alone, the last number goes up by one (1.1.3 to 1.1.4).
+#
+# Repository secrets (Settings > Secrets and variables > Actions). All of them are needed:
 #
 #   Chrome   CHROME_PUBLISHER_ID          Developer Dashboard > Account > Publisher ID
 #            CHROME_SERVICE_ACCOUNT_KEY   the service account's whole JSON key file
@@ -14,40 +16,19 @@
 #            ASC_ISSUER_ID, ASC_KEY_ID    App Store Connect > Users and Access > Integrations
 #            ASC_PRIVATE_KEY              the text of that key's .p8 file (the key needs the Admin role)
 name: Release
-run-name: Release (${{ inputs.version }}${{ inputs.dry_run && ', dry run' || '' }})
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version bump ("current" = release the version already in src/manifest.json)'
-        type: choice
-        options: [patch, minor, major, current]
-        default: patch
-      chrome:
-        description: Publish to the Chrome Web Store
-        type: boolean
-        default: true
-      firefox:
-        description: Publish to Firefox Add-ons
-        type: boolean
-        default: true
-      mac:
-        description: Publish to the Mac App Store
-        type: boolean
-        default: true
-      notes:
-        description: "What's new (App Store and GitHub release)"
-        type: string
-        default: Minor improvements.
-      dry_run:
-        description: Dry run (build and check only)
-        type: boolean
-        default: false
+  push:
+    branches: [master]
+    paths: ['src/**']
 
 permissions: {}
 
+# One release at a time.
 concurrency: release
+
+env:
+  WHATS_NEW: Minor improvements. # "What's New" text in the Mac App Store
 
 defaults:
   run:
@@ -60,86 +41,99 @@ jobs:
     permissions:
       contents: write # push the version commit and the tag
     outputs:
-      version: ${{ steps.bump.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      # Stop before anything is pushed if a ticked store can't be published to.
-      - name: Check branch and secrets
+      # Stop before anything is pushed or published if a store isn't set up.
+      - name: Check secrets
         env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          DRY_RUN: ${{ inputs.dry_run }}
-          CHROME_READY: ${{ !inputs.chrome || (secrets.CHROME_PUBLISHER_ID != '' && secrets.CHROME_SERVICE_ACCOUNT_KEY != '') }}
-          FIREFOX_READY: ${{ !inputs.firefox || (secrets.AMO_API_KEY != '' && secrets.AMO_API_SECRET != '') }}
-          MAC_READY: ${{ !inputs.mac || (secrets.APPLE_TEAM_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_PRIVATE_KEY != '') }}
+          CHROME_READY: ${{ secrets.CHROME_PUBLISHER_ID != '' && secrets.CHROME_SERVICE_ACCOUNT_KEY != '' }}
+          FIREFOX_READY: ${{ secrets.AMO_API_KEY != '' && secrets.AMO_API_SECRET != '' }}
+          MAC_READY: ${{ secrets.APPLE_TEAM_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_PRIVATE_KEY != '' }}
         run: |
-          level=error
-          if [ "$DRY_RUN" = true ]; then level=warning; fi
-          problems=0
-          problem() { echo "::$level::$1"; problems=1; }
-          [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ] || problem "Run this from the $DEFAULT_BRANCH branch."
-          [ "$CHROME_READY" = true ] || problem "Chrome is ticked, but CHROME_PUBLISHER_ID or CHROME_SERVICE_ACCOUNT_KEY is missing."
-          [ "$FIREFOX_READY" = true ] || problem "Firefox is ticked, but AMO_API_KEY or AMO_API_SECRET is missing."
-          [ "$MAC_READY" = true ] || problem "Mac is ticked, but APPLE_TEAM_ID, ASC_ISSUER_ID, ASC_KEY_ID or ASC_PRIVATE_KEY is missing."
-          if [ "$problems" = 1 ] && [ "$level" = error ]; then exit 1; fi
+          missing=0
+          need() { if [ "$1" != true ]; then echo "::error::Missing a secret for $2. Add it, then re-run this job."; missing=1; fi; }
+          need "$CHROME_READY" "Chrome: CHROME_PUBLISHER_ID or CHROME_SERVICE_ACCOUNT_KEY"
+          need "$FIREFOX_READY" "Firefox: AMO_API_KEY or AMO_API_SECRET"
+          need "$MAC_READY" "Mac: APPLE_TEAM_ID, ASC_ISSUER_ID, ASC_KEY_ID or ASC_PRIVATE_KEY"
+          exit "$missing"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref_name }} # the newest master, so a re-run also works after later merges
+          fetch-depth: 0 # with all tags
 
       - name: Set the version
-        id: bump
+        id: version
         env:
-          BUMP: ${{ inputs.version }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          current=$(jq -r .version src/manifest.json)
-          IFS=. read -r major minor patch _ <<<"$current"
-          case "$BUMP" in
-            major) next="$((major + 1)).0.0" ;;
-            minor) next="$major.$((${minor:-0} + 1)).0" ;;
-            patch) next="$major.${minor:-0}.$((${patch:-0} + 1))" ;;
-            current) next=$current ;;
-            *) echo "::error::Unknown version bump: $BUMP"; exit 1 ;;
-          esac
-          if git ls-remote --exit-code origin "refs/tags/v$next" >/dev/null; then
-            echo "::error::v$next has already been released."
-            exit 1
+          tag=$(git for-each-ref --count=1 --sort=-v:refname --format='%(refname:short)' 'refs/tags/v*')
+          if [ -z "$tag" ]; then
+            # First run: the version from before this merge is the one published by hand.
+            released=$(git show "$BEFORE:src/manifest.json" | jq -r .version)
+          elif git diff --quiet "$tag" HEAD -- src; then
+            echo "Nothing in src/ has changed since $tag." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "release=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          else
+            released=${tag#v}
           fi
-          sed -i -E "s/^(  \"version\": )\"[^\"]*\"/\1\"$next\"/" src/manifest.json
-          if [ "$(jq -r .version src/manifest.json)" != "$next" ]; then
-            echo "::error::Couldn't update \"version\" in src/manifest.json."
-            exit 1
+
+          # Use the manifest's version if it's newer than the last release, otherwise add one.
+          version=$(jq -r .version src/manifest.json)
+          if [ "$(printf '%s\n' "$released" "$version" | sort -V | tail -1)" = "$released" ]; then
+            IFS=. read -r major minor patch _ <<<"$released"
+            version="$major.${minor:-0}.$((${patch:-0} + 1))"
+            sed -i -E "s/^(  \"version\": )\"[^\"]*\"/\1\"$version\"/" src/manifest.json
+            if [ "$(jq -r .version src/manifest.json)" != "$version" ]; then
+              echo "::error::Couldn't update \"version\" in src/manifest.json."
+              exit 1
+            fi
           fi
-          echo "version=$next" >>"$GITHUB_OUTPUT"
-          echo "**DevFlip $current → $next**" >>"$GITHUB_STEP_SUMMARY"
+          echo "release=true" >>"$GITHUB_OUTPUT"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "**DevFlip $released → $version**" >>"$GITHUB_STEP_SUMMARY"
 
       - name: Build
+        if: ${{ steps.version.outputs.release == 'true' }}
         run: node build.mjs chrome firefox safari
 
       - name: Check with Mozilla's linter
+        if: ${{ steps.version.outputs.release == 'true' }}
         run: npx --yes web-ext@10 lint --source-dir dist/firefox
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ steps.version.outputs.release == 'true' }}
         with:
           name: dist
           path: dist/
           if-no-files-found: error
 
+      # GitHub doesn't start workflows for pushes made with this token, so the version
+      # commit can't set off another release.
       - name: Commit and tag
-        if: ${{ !inputs.dry_run }}
+        if: ${{ steps.version.outputs.release == 'true' }}
         env:
-          VERSION: ${{ steps.bump.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add src/manifest.json
-          git diff --cached --quiet || git commit -m "Release v$VERSION"
+          push=("refs/tags/v$VERSION")
+          if ! git diff --quiet -- src/manifest.json; then
+            git commit -m "Release v$VERSION" -- src/manifest.json
+            push+=("HEAD:$GITHUB_REF")
+          fi
           git tag -a "v$VERSION" -m "DevFlip v$VERSION"
-          if ! git push --atomic origin "HEAD:$GITHUB_REF" "refs/tags/v$VERSION"; then
-            echo "::error::Couldn't push to $GITHUB_REF_NAME. If the branch is protected, change the version in a pull request, merge it, then run this again with version = current."
+          if ! git push --atomic origin "${push[@]}"; then
+            echo "::error::Couldn't push v$VERSION to $GITHUB_REF_NAME, so nothing was published. If something else was merged in the meantime, re-run this job. If the branch is protected, raise \"version\" in src/manifest.json in a pull request instead."
             exit 1
           fi
 
   github-release:
     name: GitHub release
     needs: build
-    if: ${{ !inputs.dry_run }}
+    if: ${{ needs.build.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release
@@ -153,15 +147,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: v${{ needs.build.outputs.version }}
-          NOTES: ${{ inputs.notes }}
-        run: gh release create "$TAG" dist/*.zip --verify-tag --title "DevFlip $TAG" --notes "$NOTES" --generate-notes
+        run: gh release create "$TAG" dist/*.zip --verify-tag --title "DevFlip $TAG" --generate-notes
 
   # Each store is its own job, so if one fails you can fix the cause and use
   # "Re-run failed jobs" without touching the others.
   chrome:
     name: Chrome Web Store
     needs: build
-    if: ${{ inputs.chrome && !inputs.dry_run }}
+    if: ${{ needs.build.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -211,7 +204,7 @@ jobs:
   firefox:
     name: Firefox Add-ons
     needs: build
-    if: ${{ inputs.firefox && !inputs.dry_run }}
+    if: ${{ needs.build.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -229,12 +222,11 @@ jobs:
           echo "Firefox Add-ons: $VERSION submitted" >>"$GITHUB_STEP_SUMMARY"
 
   # Safari extensions ship inside a Mac app. This makes that app from dist/safari with
-  # Apple's converter, signs it, uploads it and submits it for review. A dry run stops
-  # after building the app, and needs no Apple secrets.
+  # Apple's converter, signs it, uploads it and submits it for review.
   mac:
     name: Mac App Store
     needs: build
-    if: ${{ inputs.mac }}
+    if: ${{ needs.build.outputs.release == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -301,10 +293,8 @@ jobs:
               *) echo "::error::$(basename "$bundle") isn't sandboxed, so the App Store would refuse it."; exit 1 ;;
             esac
           done
-          echo "Mac app: $VERSION built" >>"$GITHUB_STEP_SUMMARY"
 
       - name: Sign and upload to App Store Connect
-        if: ${{ !inputs.dry_run }}
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -333,17 +323,15 @@ jobs:
       # Waits until Apple has processed the upload, then fills in "What's New" and submits.
       # Descriptions, screenshots and everything else in the listing stay as they are.
       - name: Submit for review
-        if: ${{ !inputs.dry_run }}
         env:
           KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-          NOTES: ${{ inputs.notes }}
           FASTLANE_SKIP_UPDATE_CHECK: 'true'
         run: |
           jq -n '{key_id: env.KEY_ID, issuer_id: env.ISSUER_ID, key: env.PRIVATE_KEY}' >"$RUNNER_TEMP/asc-key.json"
           mkdir -p metadata/default
-          printf '%s\n' "$NOTES" >metadata/default/release_notes.txt
+          printf '%s\n' "$WHATS_NEW" >metadata/default/release_notes.txt
           fastlane deliver --api_key_path "$RUNNER_TEMP/asc-key.json" \
             --app_identifier "$BUNDLE_ID" --platform osx --app_version "$VERSION" \
             --metadata_path metadata --skip_binary_upload true --skip_screenshots true \
