@@ -1,0 +1,352 @@
+# Release DevFlip: bump the version, build, tag, and send the update to the stores.
+#
+# Run it from Actions > Release > Run workflow. "Dry run" builds and checks everything
+# but pushes and publishes nothing.
+#
+# Repository secrets (Settings > Secrets and variables > Actions). Only the stores you
+# tick need theirs:
+#
+#   Chrome   CHROME_PUBLISHER_ID          Developer Dashboard > Account > Publisher ID
+#            CHROME_SERVICE_ACCOUNT_KEY   the service account's whole JSON key file
+#   Firefox  AMO_API_KEY                  "JWT issuer" from addons.mozilla.org/developers/addon/api/key/
+#            AMO_API_SECRET               "JWT secret" from the same page
+#   Mac      APPLE_TEAM_ID                developer.apple.com/account > Membership details
+#            ASC_ISSUER_ID, ASC_KEY_ID    App Store Connect > Users and Access > Integrations
+#            ASC_PRIVATE_KEY              the text of that key's .p8 file (the key needs the Admin role)
+name: Release
+run-name: Release (${{ inputs.version }}${{ inputs.dry_run && ', dry run' || '' }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version bump ("current" = release the version already in src/manifest.json)'
+        type: choice
+        options: [patch, minor, major, current]
+        default: patch
+      chrome:
+        description: Publish to the Chrome Web Store
+        type: boolean
+        default: true
+      firefox:
+        description: Publish to Firefox Add-ons
+        type: boolean
+        default: true
+      mac:
+        description: Publish to the Mac App Store
+        type: boolean
+        default: true
+      notes:
+        description: "What's new (App Store and GitHub release)"
+        type: string
+        default: Minor improvements.
+      dry_run:
+        description: Dry run (build and check only)
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency: release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build and tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the version commit and the tag
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+    steps:
+      # Stop before anything is pushed if a ticked store can't be published to.
+      - name: Check branch and secrets
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CHROME_READY: ${{ !inputs.chrome || (secrets.CHROME_PUBLISHER_ID != '' && secrets.CHROME_SERVICE_ACCOUNT_KEY != '') }}
+          FIREFOX_READY: ${{ !inputs.firefox || (secrets.AMO_API_KEY != '' && secrets.AMO_API_SECRET != '') }}
+          MAC_READY: ${{ !inputs.mac || (secrets.APPLE_TEAM_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_PRIVATE_KEY != '') }}
+        run: |
+          level=error
+          if [ "$DRY_RUN" = true ]; then level=warning; fi
+          problems=0
+          problem() { echo "::$level::$1"; problems=1; }
+          [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ] || problem "Run this from the $DEFAULT_BRANCH branch."
+          [ "$CHROME_READY" = true ] || problem "Chrome is ticked, but CHROME_PUBLISHER_ID or CHROME_SERVICE_ACCOUNT_KEY is missing."
+          [ "$FIREFOX_READY" = true ] || problem "Firefox is ticked, but AMO_API_KEY or AMO_API_SECRET is missing."
+          [ "$MAC_READY" = true ] || problem "Mac is ticked, but APPLE_TEAM_ID, ASC_ISSUER_ID, ASC_KEY_ID or ASC_PRIVATE_KEY is missing."
+          if [ "$problems" = 1 ] && [ "$level" = error ]; then exit 1; fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set the version
+        id: bump
+        env:
+          BUMP: ${{ inputs.version }}
+        run: |
+          current=$(jq -r .version src/manifest.json)
+          IFS=. read -r major minor patch _ <<<"$current"
+          case "$BUMP" in
+            major) next="$((major + 1)).0.0" ;;
+            minor) next="$major.$((${minor:-0} + 1)).0" ;;
+            patch) next="$major.${minor:-0}.$((${patch:-0} + 1))" ;;
+            current) next=$current ;;
+            *) echo "::error::Unknown version bump: $BUMP"; exit 1 ;;
+          esac
+          if git ls-remote --exit-code origin "refs/tags/v$next" >/dev/null; then
+            echo "::error::v$next has already been released."
+            exit 1
+          fi
+          sed -i -E "s/^(  \"version\": )\"[^\"]*\"/\1\"$next\"/" src/manifest.json
+          if [ "$(jq -r .version src/manifest.json)" != "$next" ]; then
+            echo "::error::Couldn't update \"version\" in src/manifest.json."
+            exit 1
+          fi
+          echo "version=$next" >>"$GITHUB_OUTPUT"
+          echo "**DevFlip $current → $next**" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Build
+        run: node build.mjs chrome firefox safari
+
+      - name: Check with Mozilla's linter
+        run: npx --yes web-ext@10 lint --source-dir dist/firefox
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+      - name: Commit and tag
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/manifest.json
+          git diff --cached --quiet || git commit -m "Release v$VERSION"
+          git tag -a "v$VERSION" -m "DevFlip v$VERSION"
+          if ! git push --atomic origin "HEAD:$GITHUB_REF" "refs/tags/v$VERSION"; then
+            echo "::error::Couldn't push to $GITHUB_REF_NAME. If the branch is protected, change the version in a pull request, merge it, then run this again with version = current."
+            exit 1
+          fi
+
+  github-release:
+    name: GitHub release
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Create the release with the store packages attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.build.outputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: gh release create "$TAG" dist/*.zip --verify-tag --title "DevFlip $TAG" --notes "$NOTES" --generate-notes
+
+  # Each store is its own job, so if one fails you can fix the cause and use
+  # "Re-run failed jobs" without touching the others.
+  chrome:
+    name: Chrome Web Store
+    needs: build
+    if: ${{ inputs.chrome && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Upload and submit for review
+        env:
+          EXTENSION_ID: amkhlhlkmfhnphokpmkegfeoegomfoic
+          PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+          SERVICE_ACCOUNT_KEY: ${{ secrets.CHROME_SERVICE_ACCOUNT_KEY }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          api=https://chromewebstore.googleapis.com
+          item="publishers/$PUBLISHER_ID/items/$EXTENSION_ID"
+          fail() { printf '\n::error::Chrome Web Store: %s\n' "$1" >&2; exit 1; }
+          # Prints the response; on an HTTP error, shows what the store said and stops.
+          request() { curl -sS --fail-with-body -o response.json "$@" || { cat response.json >&2; fail "request failed, see the response above."; }; cat response.json; }
+
+          # Trade the service account key for a short-lived access token.
+          b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          jq -r .private_key <<<"$SERVICE_ACCOUNT_KEY" >key.pem
+          header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+          claims=$(jq -cj --argjson now "$(date +%s)" '{
+            iss: .client_email, scope: "https://www.googleapis.com/auth/chromewebstore",
+            aud: "https://oauth2.googleapis.com/token", iat: $now, exp: ($now + 3600)
+          }' <<<"$SERVICE_ACCOUNT_KEY" | b64url)
+          signature=$(printf '%s.%s' "$header" "$claims" | openssl dgst -sha256 -sign key.pem -binary | b64url)
+          rm key.pem
+          token=$(request https://oauth2.googleapis.com/token \
+            --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
+            --data-urlencode "assertion=$header.$claims.$signature" | jq -r .access_token)
+          echo "::add-mask::$token"
+          auth="Authorization: Bearer $token"
+
+          state=$(request -X POST -H "$auth" -T "dist/DevFlip-$VERSION-chrome.zip" "$api/upload/v2/${item}:upload" | jq -r .uploadState)
+          for _ in {1..30}; do
+            [ "$state" = IN_PROGRESS ] || break
+            sleep 10
+            state=$(request -H "$auth" "$api/v2/${item}:fetchStatus" | jq -r .lastAsyncUploadState)
+          done
+          [ "$state" = SUCCEEDED ] || fail "upload ended as $state."
+
+          state=$(request -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$api/v2/${item}:publish" | jq -r .state)
+          echo "Chrome Web Store: $VERSION submitted ($state)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  firefox:
+    name: Firefox Add-ons
+    needs: build
+    if: ${{ inputs.firefox && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Upload and submit
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_API_SECRET }}
+          VERSION: ${{ needs.build.outputs.version }}
+        # approval-timeout 0: submit and finish, don't wait for Mozilla's approval.
+        run: |
+          npx --yes web-ext@10 sign --channel listed --source-dir dist/firefox --approval-timeout 0
+          echo "Firefox Add-ons: $VERSION submitted" >>"$GITHUB_STEP_SUMMARY"
+
+  # Safari extensions ship inside a Mac app. This makes that app from dist/safari with
+  # Apple's converter, signs it, uploads it and submits it for review. A dry run stops
+  # after building the app, and needs no Apple secrets.
+  mac:
+    name: Mac App Store
+    needs: build
+    if: ${{ inputs.mac }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      APP_NAME: DevFlip for Salesforce
+      BUNDLE_ID: com.andjelkadzida.devflipsf # the extension's is this plus ".Extension"
+      MINIMUM_MACOS: '27.2' # same as the version now in the App Store; lower it to reach older Macs
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Convert the extension to a Mac app
+        run: |
+          mkdir -p mac
+          xcrun safari-web-extension-packager dist/safari \
+            --macos-only --swift --copy-resources --no-open --no-prompt --force \
+            --app-name "$APP_NAME" --bundle-identifier "$BUNDLE_ID" --project-location mac
+
+          # The converter names the app's bundle ID after the app name instead of using the
+          # one it was given, so set both IDs in the project it made.
+          perl -pi -e 's{("?PRODUCT_BUNDLE_IDENTIFIER"?\s*[:=]\s*)"?([^";,\n]+)"?}{
+            my ($key, $old) = ($1, $2);
+            $key . "\"$ENV{BUNDLE_ID}" . ($old =~ /\.Extension$/ ? ".Extension" : "") . "\""
+          }ge' "mac/$APP_NAME/$APP_NAME.xcodeproj"/project.*proj
+
+      # Signed locally ("-") here, which keeps the App Sandbox setting without creating a
+      # new Apple certificate on every run. The real signature is added when uploading.
+      - name: Build the app
+        run: |
+          project="mac/$APP_NAME/$APP_NAME.xcodeproj"
+          scheme=$(xcodebuild -project "$project" -list -json 2>/dev/null |
+            jq -r --arg app "$APP_NAME" '[.project.schemes[] | select(. == $app or . == "\($app) (macOS)")][0] // empty')
+          if [ -z "$scheme" ]; then echo "::error::No scheme for $APP_NAME in the converted project."; exit 1; fi
+          # Apple wants a higher build number for every upload, so use the date plus this run's number.
+          build="$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          xcodebuild archive -project "$project" -scheme "$scheme" -configuration Release \
+            -destination generic/platform=macOS -archivePath DevFlip.xcarchive \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$build" \
+            MACOSX_DEPLOYMENT_TARGET="$MINIMUM_MACOS" \
+            INFOPLIST_KEY_LSApplicationCategoryType=public.app-category.developer-tools \
+            INFOPLIST_KEY_ITSAppUsesNonExemptEncryption=NO
+
+      - name: Check the app
+        run: |
+          app="DevFlip.xcarchive/Products/Applications/$APP_NAME.app"
+          extension="$app/Contents/PlugIns/$APP_NAME Extension.appex"
+          expect() {
+            local actual
+            actual=$(/usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" || true)
+            if [ "$actual" != "$3" ]; then echo "::error::$(basename "$1"): $2 is \"$actual\", expected \"$3\"."; exit 1; fi
+          }
+          expect "$app" CFBundleIdentifier "$BUNDLE_ID"
+          expect "$extension" CFBundleIdentifier "$BUNDLE_ID.Extension"
+          expect "$app" CFBundleShortVersionString "$VERSION"
+          expect "$extension" CFBundleShortVersionString "$VERSION"
+          expect "$app" LSApplicationCategoryType public.app-category.developer-tools
+          for bundle in "$app" "$extension"; do
+            case "$(codesign -d --entitlements - --xml "$bundle" 2>/dev/null)" in
+              *com.apple.security.app-sandbox*) ;;
+              *) echo "::error::$(basename "$bundle") isn't sandboxed, so the App Store would refuse it."; exit 1 ;;
+            esac
+          done
+          echo "Mac app: $VERSION built" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Sign and upload to App Store Connect
+        if: ${{ !inputs.dry_run }}
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          printf '%s\n' "$PRIVATE_KEY" >"$RUNNER_TEMP/asc-key.p8"
+          cat >ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive -archivePath DevFlip.xcarchive -exportPath export \
+            -exportOptionsPlist ExportOptions.plist -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc-key.p8" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+
+      # Waits until Apple has processed the upload, then fills in "What's New" and submits.
+      # Descriptions, screenshots and everything else in the listing stay as they are.
+      - name: Submit for review
+        if: ${{ !inputs.dry_run }}
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          NOTES: ${{ inputs.notes }}
+          FASTLANE_SKIP_UPDATE_CHECK: 'true'
+        run: |
+          jq -n '{key_id: env.KEY_ID, issuer_id: env.ISSUER_ID, key: env.PRIVATE_KEY}' >"$RUNNER_TEMP/asc-key.json"
+          mkdir -p metadata/default
+          printf '%s\n' "$NOTES" >metadata/default/release_notes.txt
+          fastlane deliver --api_key_path "$RUNNER_TEMP/asc-key.json" \
+            --app_identifier "$BUNDLE_ID" --platform osx --app_version "$VERSION" \
+            --metadata_path metadata --skip_binary_upload true --skip_screenshots true \
+            --run_precheck_before_submit false --force true \
+            --submit_for_review true --automatic_release true
+          echo "Mac App Store: $VERSION submitted" >>"$GITHUB_STEP_SUMMARY"
